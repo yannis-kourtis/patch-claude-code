@@ -34,7 +34,7 @@
     "auto_capture": {
       "type": "boolean",
       "title": "Save decisions when a session ends",
-      "description": "When on, Patch reads each finished session and saves the 0 to 3 real decisions in it.",
+      "description": "When on, Patch reads each finished session and saves the decisions in it, up to 10.",
       "default": true
     },
     "min_user_turns": {

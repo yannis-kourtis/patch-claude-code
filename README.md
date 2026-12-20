@@ -2,7 +2,7 @@
 
 Patch keeps the why behind your work. This plugin saves the decisions you make in Claude Code to your [Patch](https://getpatchapp.com) project, while you work. You don't type anything.
 
-When a session ends, Patch reads it and saves the 0 to 3 real product or design decisions in it: what you decided, the options, why, and what Claude suggested versus what you chose.
+When a session ends, Patch reads it and saves the decisions in it (the 10 most important, if there are more): what you decided, the options, why, and what Claude suggested versus what you chose.
 
 ## Install
 

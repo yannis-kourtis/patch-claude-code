@@ -5,7 +5,7 @@ description: Import decisions from the user's past Claude Code sessions in this 
 
 # Import past sessions into Patch
 
-Patch reads the user's past Claude Code sessions in the current folder, finds the 0 to 3 real decisions in each, and saves each decision as a capture in their Patch project. Short sessions, and sessions Patch already read, are skipped.
+Patch reads the user's past Claude Code sessions in the current folder, finds the decisions in each, and saves the 10 most important, each as a capture in their Patch project. Short sessions, and sessions Patch already read, are skipped.
 
 1. See what would be imported:
 
@@ -15,7 +15,7 @@ Patch reads the user's past Claude Code sessions in the current folder, finds th
 
    If the user asked for a number of sessions, add `--limit <n>` (default 20, max 100). If they want another folder, add `--cwd <folder>` and check that the project id is the right one for it.
 
-2. If there is nothing to import, say so and stop. Otherwise tell the user in one line how many sessions it found and from which dates, and that up to 3 decisions from each are saved straight to their Patch project. Ask once whether to go ahead.
+2. If there is nothing to import, say so and stop. Otherwise tell the user in one line how many sessions it found and from which dates, and that up to 10 decisions from each are saved straight to their Patch project. If the output has a warning about long sessions, pass it on, with the token estimate. Ask once whether to go ahead.
 
 3. On a yes, run it in the background with the same options:
 

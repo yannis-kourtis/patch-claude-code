@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { encodeProjectDir, findSessions, main, resolveDataDir, sessionDate } from "./import-sessions.mjs";
+import { encodeProjectDir, findSessions, longSessionWarning, main, resolveDataDir, sessionDate } from "./import-sessions.mjs";
 
 const REPO = "/Users/me/Projects/portfolio";
 const OTHER = "/Users/me/Projects/client-x";
@@ -86,6 +86,12 @@ test("--list says what would be imported and saves nothing", async () => {
   await run({}, "--list");
   assert.equal(posts.length, 0);
   assert.match(printed.join(""), /2 past sessions to import in portfolio, from 2026-11-20 to 2026-11-26/);
+});
+
+test("longSessionWarning speaks up only for sessions read in parts", () => {
+  assert.equal(longSessionWarning([{ date: "2026-11-20", parts: ["short"] }]), "");
+  const long = { date: "2026-11-26", parts: ["x".repeat(150_000), "x".repeat(50_000)] };
+  assert.match(longSessionWarning([long]), /1 long session \(2026-11-26\).*about 50,000 tokens/);
 });
 
 test("import saves one capture per decision and never imports a session twice", async () => {

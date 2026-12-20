@@ -2,7 +2,7 @@
 // Patch auto-capture: SessionEnd hook for Claude Code.
 //
 // When a Claude Code session ends, read its transcript, ask a headless
-// `claude -p` run for the 0 to 3 real decisions in it, and save each one as a
+// `claude -p` run for the decisions in it, and save the 10 most important, each as a
 // capture in the user's Patch project through the existing create-capture
 // REST endpoint (same contract as the MCP create_capture tool, see
 // docs/mcp-capture-endpoint-plan.md). Runs as an async hook, so it never
@@ -20,14 +20,17 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const PROMPT_PATH = join(HERE, "..", "prompts", "extract-decisions.md");
+const PROMPT_PATH = join(HERE, "..", "prompts", "extract-decisions.md");
 
 /** Set on the child `claude -p` run so its own SessionEnd hook does nothing. */
 export const CHILD_ENV_FLAG = "PATCH_AUTOCAPTURE_CHILD";
 
-const MAX_DECISIONS = 3;
-const MAX_TRANSCRIPT_CHARS = 60_000;
-const HEAD_CHARS = 6_000;
+/** The extraction lists every decision; only this many, the most important, are saved. */
+const MAX_DECISIONS = 10;
+/** Below this the extraction itself thinks it was talk, not a decision: drop it. */
+const MIN_CONFIDENCE = 0.5;
+/** About 40k tokens. A session longer than this is read in parts. */
+const PART_CHARS = 150_000;
 const MAX_TITLE = 80;
 const EXTRACT_TIMEOUT_MS = 5 * 60_000;
 const PROCESSED_KEEP = 500;
@@ -94,36 +97,59 @@ export function parseTranscript(jsonl) {
   return { turns, userTurns };
 }
 
-/** Dialogue text, capped: keeps the opening (the goal) and the most recent part. */
-export function renderDialogue(turns, maxChars = MAX_TRANSCRIPT_CHARS) {
-  const full = turns.map((t) => `${t.role}: ${t.text}`).join("\n\n");
-  if (full.length <= maxChars) return full;
-  const head = full.slice(0, HEAD_CHARS);
-  const tail = full.slice(full.length - (maxChars - HEAD_CHARS));
-  return `${head}\n\n[... middle of the session omitted ...]\n\n${tail}`;
+/**
+ * The dialogue as text, split into parts of at most `maxChars`. Nearly every
+ * session is one part; a long one is read part by part so nothing is skipped.
+ */
+export function splitDialogue(turns, maxChars = PART_CHARS) {
+  const parts = [];
+  let current = "";
+  for (const turn of turns) {
+    let text = `${turn.role}: ${turn.text}`;
+    if (current && current.length + text.length + 2 > maxChars) {
+      parts.push(current);
+      current = "";
+    }
+    // One message longer than a whole part (a pasted log, say).
+    while (text.length > maxChars) {
+      parts.push(text.slice(0, maxChars));
+      text = text.slice(maxChars);
+    }
+    current = current ? `${current}\n\n${text}` : text;
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
+/** Roughly how many tokens reading these parts takes, rounded to thousands. */
+export function estimateTokens(parts) {
+  const chars = parts.reduce((n, part) => n + part.length, 0);
+  return Math.max(1, Math.round(chars / 4 / 1000)) * 1000;
 }
 
 // ---------- extraction ----------
 
-/** Pull the JSON object out of a model reply, tolerating fences or stray prose. */
+/**
+ * Every settled decision in a model reply, tolerating fences or stray prose.
+ * Null when the reply can't be read, which is not the same as no decisions.
+ */
 export function parseDecisions(raw) {
-  if (!raw) return [];
+  if (!raw) return null;
   let text = String(raw).trim();
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (fenced) text = fenced[1];
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
-  if (start === -1 || end <= start) return [];
+  if (start === -1 || end <= start) return null;
   let obj;
   try {
     obj = JSON.parse(text.slice(start, end + 1));
   } catch {
-    return [];
+    return null;
   }
-  const list = Array.isArray(obj?.decisions) ? obj.decisions : [];
-  return list
+  if (!Array.isArray(obj?.decisions)) return null;
+  return obj.decisions
     .filter((d) => d && typeof d.decision === "string" && d.decision.trim())
-    .slice(0, MAX_DECISIONS)
     .map((d) => ({
       decision: d.decision.trim(),
       options: Array.isArray(d.options)
@@ -138,7 +164,31 @@ export function parseDecisions(raw) {
       why: typeof d.why === "string" ? d.why.trim() : "",
       ai_suggested: typeof d.ai_suggested === "string" ? d.ai_suggested.trim() : "",
       person_chose: typeof d.person_chose === "string" ? d.person_chose.trim() : "",
-    }));
+      // A reply without a confidence is unknown (null), never zero.
+      confidence: Number.isFinite(Number(d.confidence)) && d.confidence !== "" && d.confidence !== null
+        ? Math.min(1, Math.max(0, Number(d.confidence)))
+        : null,
+      importance: Number(d.importance) || 0,
+    }))
+    .filter((d) => d.confidence === null || d.confidence >= MIN_CONFIDENCE);
+}
+
+/**
+ * The most important decisions of a session. Parts are read in order, each
+ * with the decisions found so far, so one that was changed or repeated later
+ * is updated instead of listed twice.
+ */
+export async function extractDecisions(parts, cfg, extract) {
+  const instructions = readFileSync(PROMPT_PATH, "utf8");
+  let decisions = [];
+  for (const [index, dialogue] of parts.entries()) {
+    const prompt = buildPrompt(dialogue, instructions, { part: index + 1, total: parts.length, found: decisions });
+    const found = parseDecisions(await extract(prompt, cfg.model));
+    if (!found) throw new Error("could not read the extraction's reply");
+    decisions = found;
+  }
+  // Equal ones stay in the reply's order.
+  return decisions.sort((a, b) => b.importance - a.importance).slice(0, MAX_DECISIONS);
 }
 
 export function runClaude(prompt, model) {
@@ -173,8 +223,19 @@ export function runClaude(prompt, model) {
   });
 }
 
-export function buildPrompt(dialogue, instructions) {
-  return `${instructions.trim()}\n\n<session>\n${dialogue}\n</session>\n`;
+export function buildPrompt(dialogue, instructions, { part = 1, total = 1, found = [] } = {}) {
+  let intro = instructions.trim();
+  if (total > 1) {
+    intro += `\n\nThis session is long, so you read it in parts. This is part ${part} of ${total}.`;
+    if (part > 1) {
+      intro +=
+        " The decisions from the earlier parts are between the <found> markers. Return one full list:" +
+        " keep every earlier decision, update one that this part changes, remove one that this part undoes," +
+        " add the new ones, and score importance across the whole list." +
+        `\n\n<found>\n${JSON.stringify({ decisions: found })}\n</found>`;
+    }
+  }
+  return `${intro}\n\n<session>\n${dialogue}\n</session>\n`;
 }
 
 // ---------- capture ----------
@@ -305,10 +366,13 @@ export async function main({ argv = process.argv.slice(2), env = process.env, ex
     return { skipped: "too short" };
   }
 
-  const prompt = buildPrompt(renderDialogue(turns), readFileSync(PROMPT_PATH, "utf8"));
+  const parts = splitDialogue(turns);
+  if (parts.length > 1) {
+    logLine(cfg, `long session: ${sessionId} is read in ${parts.length} parts, about ${estimateTokens(parts)} tokens`);
+  }
   let decisions;
   try {
-    decisions = parseDecisions(await extract(prompt, cfg.model));
+    decisions = await extractDecisions(parts, cfg, extract);
   } catch (e) {
     logLine(cfg, `error: extraction failed for ${sessionId}: ${e.message}`);
     return { error: e.message };

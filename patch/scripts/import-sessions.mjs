@@ -2,8 +2,8 @@
 // Patch: import the decisions from past Claude Code sessions.
 //
 // Reads the transcripts Claude Code keeps in ~/.claude/projects for ONE folder
-// (the one you run it from, by default), finds the 0 to 3 real decisions in
-// each with the same extraction the SessionEnd hook uses, and saves each one
+// (the one you run it from, by default), finds the decisions in
+// each (the 10 most important) with the same extraction the SessionEnd hook uses, and saves each one
 // as a capture in your Patch project.
 // Sessions already read, by this import or by the SessionEnd hook, are skipped.
 //
@@ -22,18 +22,17 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CHILD_ENV_FLAG,
-  PROMPT_PATH,
-  buildPrompt,
+  estimateTokens,
+  extractDecisions,
   formatCapture,
   loadProcessed,
   logLine,
-  parseDecisions,
   parseTranscript,
   postCapture,
   readConfig,
-  renderDialogue,
   runClaude,
   saveProcessed,
+  splitDialogue,
 } from "./session-end.mjs";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -86,7 +85,7 @@ export function findSessions({
     if (userTurns < minUserTurns) continue;
     sessions.push({
       id: file.id,
-      dialogue: renderDialogue(turns),
+      parts: splitDialogue(turns),
       date: sessionDate(jsonl) || new Date(file.modifiedAt).toISOString().slice(0, 10),
       repo: basename(folder),
     });
@@ -147,6 +146,14 @@ function parseArgs(argv) {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** One line about sessions long enough to cost noticeably more, or "". */
+export function longSessionWarning(sessions) {
+  const long = sessions.filter((s) => s.parts.length > 1);
+  if (long.length === 0) return "";
+  const tokens = estimateTokens(long.flatMap((s) => s.parts)).toLocaleString("en-US");
+  return `Warning: ${plural(long.length, "long session")} (${long.map((s) => s.date).join(", ")}) will be read in parts and will use about ${tokens} tokens or more of your Claude usage.\n`;
+}
+
 export async function main({
   argv = process.argv.slice(2),
   env = process.env,
@@ -189,6 +196,7 @@ export async function main({
   if (args.list) {
     const dates = sessions.map((s) => s.date).sort();
     out(`${plural(sessions.length, "past session")} to import in ${folder}, from ${dates[0]} to ${dates[dates.length - 1]}.\n`);
+    out(longSessionWarning(sessions));
     return { sessions };
   }
   if (args.background) {
@@ -202,7 +210,6 @@ export async function main({
     return { background: true, sessions };
   }
 
-  const instructions = readFileSync(PROMPT_PATH, "utf8");
   let saved = 0;
   let failed = 0;
   let done = 0;
@@ -210,7 +217,7 @@ export async function main({
     let result;
     try {
       const meta = { sessionShort: session.id.slice(0, 8), repo: session.repo, date: session.date };
-      const decisions = parseDecisions(await extract(buildPrompt(session.dialogue, instructions), cfg.model));
+      const decisions = await extractDecisions(session.parts, cfg, extract);
       const captures = decisions.map((d) => formatCapture(d, meta));
       result = plural(captures.length, "decision");
       if (dryRun) {

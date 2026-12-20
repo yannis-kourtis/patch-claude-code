@@ -1,16 +1,17 @@
-// Run with: node --test integrations/claude-code/patch/scripts/
+// Run with: node --test patch/scripts/*.test.mjs
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  extractDecisions,
   CHILD_ENV_FLAG,
   formatCapture,
   main,
   parseDecisions,
   parseTranscript,
-  renderDialogue,
+  splitDialogue,
 } from "./session-end.mjs";
 
 const rec = (o) => JSON.stringify(o);
@@ -29,22 +30,45 @@ const TRANSCRIPT = [
 test("parseTranscript keeps dialogue and drops tool results, sidechains, meta and reminders", () => {
   const { turns, userTurns } = parseTranscript(TRANSCRIPT);
   assert.equal(userTurns, 2);
-  const text = renderDialogue(turns);
+  const [text] = splitDialogue(turns);
   assert.match(text, /Person: Let's redesign/);
   assert.match(text, /\[used Edit\]/);
   assert.doesNotMatch(text, /huge file dump|subagent chatter|ignore me|meta/);
 });
 
-test("renderDialogue keeps the start and the end when too long", () => {
+test("splitDialogue keeps a normal session whole and splits a long one without losing anything", () => {
   const turns = Array.from({ length: 400 }, (_, i) => ({ role: "Person", text: `message ${i} ${"x".repeat(300)}` }));
-  const out = renderDialogue(turns, 20_000);
-  assert.ok(out.length <= 20_100);
-  assert.match(out, /message 0 /);
-  assert.match(out, /message 399 /);
-  assert.match(out, /omitted/);
+  assert.equal(splitDialogue(turns).length, 1);
+  const parts = splitDialogue(turns, 20_000);
+  assert.ok(parts.length > 1);
+  assert.ok(parts.every((part) => part.length <= 20_000));
+  assert.equal(parts.join("\n\n"), splitDialogue(turns)[0]);
+
+  const huge = splitDialogue([{ role: "Person", text: "y".repeat(50_000) }], 20_000);
+  assert.ok(huge.every((part) => part.length <= 20_000));
+  assert.equal(huge.join(""), `Person: ${"y".repeat(50_000)}`);
 });
 
-test("parseDecisions tolerates fences, caps at 3 and cleans fields", () => {
+test("extractDecisions reads a long session part by part and passes on what it found", async () => {
+  const prompts = [];
+  const replies = [["A"], ["A", "B"]];
+  const extract = async (prompt) => {
+    prompts.push(prompt);
+    return JSON.stringify({ decisions: replies[prompts.length - 1].map((decision) => ({ decision })) });
+  };
+  const found = await extractDecisions(["first half", "second half"], {}, extract);
+  assert.deepEqual(found.map((d) => d.decision), ["A", "B"]);
+  assert.match(prompts[0], /part 1 of 2/);
+  assert.doesNotMatch(prompts[0], /<found>\n/);
+  assert.match(prompts[1], /<found>\n\{"decisions":\[\{"decision":"A"/);
+  assert.match(prompts[1], /second half/);
+});
+
+test("extractDecisions fails on a reply it can't read, so the session is retried", async () => {
+  await assert.rejects(extractDecisions(["x"], {}, async () => "Sorry, I can't do that."));
+});
+
+test("parseDecisions tolerates fences, keeps every decision and cleans fields", () => {
   const reply = "Here you go:\n```json\n" + JSON.stringify({
     decisions: [
       { decision: "Use a bottom sheet", options: [{ option: "Modal", outcome: "weird", reason: "blocks price" }, { option: "Bottom sheet", outcome: "chosen" }], why: "Keeps price visible" },
@@ -53,10 +77,10 @@ test("parseDecisions tolerates fences, caps at 3 and cleans fields", () => {
     ],
   }) + "\n```";
   const ds = parseDecisions(reply);
-  assert.equal(ds.length, 3);
+  assert.equal(ds.length, 4);
   assert.equal(ds[0].options[0].outcome, "rejected");
   assert.equal(ds[0].ai_suggested, "");
-  assert.deepEqual(parseDecisions("no json here"), []);
+  assert.equal(parseDecisions("no json here"), null);
   assert.deepEqual(parseDecisions('{"decisions": []}'), []);
 });
 
@@ -71,6 +95,25 @@ test("formatCapture writes a decision-typed note with a short title", () => {
   assert.match(note, /AI suggested: A modal\nI chose: A bottom sheet/);
   assert.match(note, /Source: Claude Code session abcd1234 in patchwork, 2026-11-23/);
   assert.equal(formatCapture({ decision: "x".repeat(120), options: [], why: "", ai_suggested: "", person_chose: "" }, { sessionShort: "", repo: "", date: "" }).title.length, 80);
+});
+
+test("parseDecisions drops what was only talk", () => {
+  const ds = parseDecisions(JSON.stringify({
+    decisions: [
+      { decision: "Maybe drop the modal", confidence: 0.3 },
+      { decision: "Guest checkout", confidence: 0.92 },
+      { decision: "No confidence given" },
+      { decision: "Out of range", confidence: 7 },
+    ],
+  }));
+  assert.deepEqual(ds.map((d) => d.decision), ["Guest checkout", "No confidence given", "Out of range"]);
+  assert.deepEqual(ds.map((d) => d.confidence), [0.92, null, 1]);
+});
+
+test("extractDecisions keeps the 10 most important decisions, most important first", async () => {
+  const decisions = Array.from({ length: 12 }, (_, i) => ({ decision: `D${i + 1}`, importance: i + 1 }));
+  const kept = await extractDecisions(["x"], {}, async () => JSON.stringify({ decisions }));
+  assert.deepEqual(kept.map((d) => d.decision), ["D12", "D11", "D10", "D9", "D8", "D7", "D6", "D5", "D4", "D3"]);
 });
 
 function setup() {
