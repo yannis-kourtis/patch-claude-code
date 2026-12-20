@@ -9,9 +9,9 @@ Not a decision, never include:
 
 Rules:
 - Return every decision in the session, small ones too: the most important are picked afterwards from your "importance". List each one once, in its final form if it changed along the way. If there are none, return an empty list. Never pad.
-- Write in the first person, as the person's own note: "I", "we", never "the user" or "the person". This applies to every field, options and reasons included. Refer to the agent as "Claude".
+- Write in the first person, as the person's own note: "I", "we", never "the user" or "the person". This applies to every field, options and reasons included. Refer to the agent by the name given after "Agent:" below.
 - Use the person's own words where you can. Don't invent reasons, numbers, results or options that are not in the session.
-- "ai_suggested" is the alternative Claude proposed for this decision, only when it proposed one. Otherwise an empty string. Never write that it did not suggest anything, and don't describe how Claude implemented the choice afterwards.
+- "ai_suggested" is the alternative the agent proposed for this decision, only when it proposed one. Otherwise an empty string. Never write that it did not suggest anything, and don't describe how the agent implemented the choice afterwards.
 - "person_chose" is filled only when "ai_suggested" is: what I went with instead, in plain words, never how I replied (not "Replied 1", but "The minimal change to the three strings"). Otherwise an empty string. Don't repeat the "why".
 - "why" is the reason as stated in the session, one or two plain sentences, first person. Empty string if no reason was stated.
 - "options" lists the alternatives actually on the table, each with its outcome: "chosen", "parked" (kept for later) or "rejected", and a short reason when one was given. A reason says why that option is better or worse (e.g. "can't be linked to"), never what happened in the session (e.g. "I asked for it, then changed my mind"). If there is no real reason for an option, leave its reason empty.

@@ -21,13 +21,13 @@ Patch keeps the why behind the user's work. Save one decision per capture.
    AI suggested: <what you proposed, if you proposed something>
    I chose: <what the user went with>
 
-   Source: Claude Code session, <today's date>
+   Source: <Claude Code or Codex> session, <today's date>
    ```
 
 3. Call the `create_capture` tool on the `patch` MCP server with:
-   - `project_id`: `${user_config.project_id}`
+   - `project_id`: `${user_config.project_id}`. In Codex, use the `PATCH_PROJECT_ID` environment variable instead; if it isn't set, call `list_projects` and ask the user which project
    - `title`: the Decided line without the "Decided: " prefix
    - `note`: the full note above
 4. Tell the user in one line that it's saved, with the title.
 
-If `create_capture` fails with "Project not found", call `list_projects`, show the user their projects, and ask which one to use. Tell them to update the project id in the Patch plugin settings (`/config`).
+If `create_capture` fails with "Project not found", call `list_projects`, show the user their projects, and ask which one to use. Tell them to update the project id in the Patch plugin settings (`/config`), or `PATCH_PROJECT_ID` in Codex.

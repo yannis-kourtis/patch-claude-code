@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { encodeProjectDir, findSessions, longSessionWarning, main, resolveDataDir, sessionDate } from "./import-sessions.mjs";
+import { claude, encodeProjectDir, resolveDataDir } from "./claude.mjs";
+import { findSessions, longSessionWarning, main, sessionDate } from "./import-sessions.mjs";
 
 const REPO = "/Users/me/Projects/portfolio";
 const OTHER = "/Users/me/Projects/client-x";
@@ -47,7 +48,7 @@ function setup() {
     main({
       argv: ["--cwd", REPO, ...argv],
       env: { CLAUDE_PLUGIN_DATA: dataDir, CLAUDE_PLUGIN_OPTION_PROJECT_ID: "p1" },
-      claudeDir,
+      sessionsRoot: claudeDir,
       now: NOW,
       extract: async () => REPLY,
       post: async (cfg, capture) => posts.push({ token: cfg.token, ...capture }),
@@ -75,7 +76,7 @@ test("sessionDate reads the day the session started", () => {
 
 test("findSessions returns this folder's sessions newest first, without short, live or other folders' ones", () => {
   const { claudeDir } = setup();
-  const find = (options) => findSessions({ cwd: REPO, claudeDir, now: NOW, minUserTurns: 4, ...options }).map((s) => s.id);
+  const find = (options) => findSessions({ agent: claude, cwd: REPO, sessionsRoot: claudeDir, now: NOW, minUserTurns: 4, ...options }).map((s) => s.id);
   assert.deepEqual(find(), ["bbbbbbbb-new", "aaaaaaaa-old"]);
   assert.deepEqual(find({ limit: 1 }), ["bbbbbbbb-new"], "a short session doesn't use up the limit");
   assert.deepEqual(find({ skipIds: ["bbbbbbbb-new"] }), ["aaaaaaaa-old"]);
@@ -89,9 +90,9 @@ test("--list says what would be imported and saves nothing", async () => {
 });
 
 test("longSessionWarning speaks up only for sessions read in parts", () => {
-  assert.equal(longSessionWarning([{ date: "2026-11-20", parts: ["short"] }]), "");
+  assert.equal(longSessionWarning([{ date: "2026-11-20", parts: ["short"] }], claude), "");
   const long = { date: "2026-11-26", parts: ["x".repeat(150_000), "x".repeat(50_000)] };
-  assert.match(longSessionWarning([long]), /1 long session \(2026-11-26\).*about 50,000 tokens/);
+  assert.match(longSessionWarning([long], claude), /1 long session \(2026-11-26\).*about 50,000 tokens/);
 });
 
 test("import saves one capture per decision and never imports a session twice", async () => {

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "patch",
+  "version": "0.1.2",
+  "description": "Saves the decisions you make in Codex to your Patch project, so you never have to reconstruct the why later.",
+  "author": {
+    "name": "Patch",
+    "url": "https://getpatchapp.com"
+  },
+  "homepage": "https://getpatchapp.com",
+  "repository": "https://github.com/yannis-kourtis/patch-claude-code",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/codex.json",
+      "interface": {
+        "displayName": "Patch",
+        "shortDescription": "Saves your decisions to Patch",
+        "developerName": "Patch",
+        "category": "Productivity",
+        "websiteURL": "https://getpatchapp.com"
+      }
+    }
+  }
+}
