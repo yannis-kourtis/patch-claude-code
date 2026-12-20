@@ -1,0 +1,20 @@
+{
+  "name": "patch",
+  "interface": {
+    "displayName": "Patch"
+  },
+  "plugins": [
+    {
+      "name": "patch",
+      "source": {
+        "source": "local",
+        "path": "./patch"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

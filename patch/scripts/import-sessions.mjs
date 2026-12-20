@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// Patch: import the decisions from past Claude Code sessions.
+// Patch: import the decisions from past Claude Code or Codex sessions.
 //
-// Reads the transcripts Claude Code keeps in ~/.claude/projects for ONE folder
-// (the one you run it from, by default), finds the decisions in
-// each (the 10 most important) with the same extraction the SessionEnd hook uses, and saves each one
-// as a capture in your Patch project.
-// Sessions already read, by this import or by the SessionEnd hook, are skipped.
+// Reads the transcripts the agent kept for ONE folder (the one you run it
+// from, by default), finds the decisions in each (the 10 most important) the
+// same way the SessionEnd hook does, and saves each one as a capture in your
+// Patch project. Sessions already read, here or by the hook, are skipped.
 //
 // Only one folder on purpose: sessions from different repos are often
 // different clients, and they shouldn't land in one Patch project.
@@ -13,27 +12,25 @@
 //   node import-sessions.mjs --list              which sessions would be imported
 //   node import-sessions.mjs                     import them
 //   node import-sessions.mjs --background        same, detached; progress in the log
-//   options: --cwd <folder>  --limit <n> (default 20)  --dry-run
+//   options: --codex  --cwd <folder>  --limit <n> (default 20)  --dry-run
 
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentFrom } from "./agents.mjs";
 import {
   CHILD_ENV_FLAG,
+  configFor,
   estimateTokens,
   extractDecisions,
   formatCapture,
   loadProcessed,
   logLine,
-  parseTranscript,
   postCapture,
-  readConfig,
-  runClaude,
   saveProcessed,
   splitDialogue,
-} from "./session-end.mjs";
+} from "./core.mjs";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const DEFAULT_LIMIT = 20;
@@ -44,11 +41,6 @@ const LIVE_SESSION_MS = 5 * 60_000;
 
 // ---------- finding sessions ----------
 
-/** How Claude Code names a folder under ~/.claude/projects. */
-export function encodeProjectDir(cwd) {
-  return cwd.replace(/[^a-zA-Z0-9]/g, "-");
-}
-
 /** The day a transcript started, or "" when it records no time. */
 export function sessionDate(jsonl) {
   return jsonl.match(/"timestamp":\s*"(\d{4}-\d{2}-\d{2})T/)?.[1] ?? "";
@@ -57,23 +49,20 @@ export function sessionDate(jsonl) {
 /**
  * The newest sessions of one folder that are worth importing, at most `limit`.
  * Short ones are left out here, so they never use up the limit (the plugin's
- * own `claude -p` runs leave one-message transcripts in the same folder).
+ * own headless runs leave one-message transcripts in the same folder).
  */
 export function findSessions({
+  agent,
   cwd,
   limit = DEFAULT_LIMIT,
   minUserTurns = 1,
   skipIds = [],
-  claudeDir = join(homedir(), ".claude", "projects"),
+  sessionsRoot,
   now = Date.now(),
 }) {
   const folder = resolve(cwd);
-  const dir = join(claudeDir, encodeProjectDir(folder));
-  if (!existsSync(dir)) return [];
-
-  const files = readdirSync(dir)
-    .filter((name) => name.endsWith(".jsonl"))
-    .map((name) => ({ id: basename(name, ".jsonl"), path: join(dir, name), modifiedAt: statSync(join(dir, name)).mtimeMs }))
+  const files = agent
+    .sessionFiles(folder, sessionsRoot)
     .filter((file) => now - file.modifiedAt >= LIVE_SESSION_MS && !skipIds.includes(file.id))
     .sort((a, b) => b.modifiedAt - a.modifiedAt);
 
@@ -81,7 +70,7 @@ export function findSessions({
   for (const file of files) {
     if (sessions.length === limit) break;
     const jsonl = readFileSync(file.path, "utf8");
-    const { turns, userTurns } = parseTranscript(jsonl);
+    const { turns, userTurns } = agent.parseTranscript(jsonl);
     if (userTurns < minUserTurns) continue;
     sessions.push({
       id: file.id,
@@ -91,33 +80,6 @@ export function findSessions({
     });
   }
   return sessions;
-}
-
-// ---------- plugin settings ----------
-
-/**
- * The plugin's data dir. Hooks get it as CLAUDE_PLUGIN_DATA; a command run
- * from a skill may not, so fall back to Claude Code's usual place for it. It
- * must be the same dir the SessionEnd hook uses, or sessions would be read twice.
- */
-export function resolveDataDir(env = process.env, pluginsDataDir = join(homedir(), ".claude", "plugins", "data")) {
-  if (env.CLAUDE_PLUGIN_DATA) return env.CLAUDE_PLUGIN_DATA;
-  if (!existsSync(pluginsDataDir)) return "";
-  const candidates = readdirSync(pluginsDataDir)
-    .filter((name) => name === "patch" || name.startsWith("patch-"))
-    .map((name) => join(pluginsDataDir, name))
-    .filter((dir) => existsSync(join(dir, "token")) || existsSync(join(dir, "processed.json")))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-  return candidates[0] ?? "";
-}
-
-/** The token save-token.mjs stored at session start, when it isn't in the environment. */
-function readStoredToken(dataDir) {
-  try {
-    return readFileSync(join(dataDir, "token"), "utf8").trim();
-  } catch {
-    return "";
-  }
 }
 
 // ---------- importing ----------
@@ -147,44 +109,43 @@ function parseArgs(argv) {
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** One line about sessions long enough to cost noticeably more, or "". */
-export function longSessionWarning(sessions) {
+export function longSessionWarning(sessions, agent) {
   const long = sessions.filter((s) => s.parts.length > 1);
   if (long.length === 0) return "";
   const tokens = estimateTokens(long.flatMap((s) => s.parts)).toLocaleString("en-US");
-  return `Warning: ${plural(long.length, "long session")} (${long.map((s) => s.date).join(", ")}) will be read in parts and will use about ${tokens} tokens or more of your Claude usage.\n`;
+  return `Warning: ${plural(long.length, "long session")} (${long.map((s) => s.date).join(", ")}) will be read in parts and will use about ${tokens} tokens or more of your ${agent.speaker} usage.\n`;
 }
 
 export async function main({
   argv = process.argv.slice(2),
   env = process.env,
-  extract = runClaude,
+  extract,
   post = postCapture,
-  claudeDir,
-  pluginsDataDir,
+  sessionsRoot,
   now,
   out = (text) => process.stdout.write(text),
 } = {}) {
   if (env[CHILD_ENV_FLAG]) return { skipped: "child run" };
   const args = parseArgs(argv);
-  const dataDir = resolveDataDir(env, pluginsDataDir);
-  const cfg = readConfig(dataDir ? { ...env, CLAUDE_PLUGIN_DATA: dataDir } : env);
-  if (!cfg.token && dataDir) cfg.token = readStoredToken(dataDir);
+  const agent = agentFrom(argv);
+  const cfg = configFor(agent, env);
   const dryRun = args.dryRun || cfg.dryRun;
   // The import prints its own progress, so the log goes to the file only.
   cfg.dryRun = false;
 
   if (!dryRun && !args.list && (!cfg.token || !cfg.projectId)) {
-    out("Set your Patch access token and project id in the plugin settings first (/plugin, then Patch).\n");
+    out(`${agent.setupHelp}\n`);
     return { skipped: "not configured" };
   }
 
   const processed = loadProcessed(cfg);
   const sessions = findSessions({
+    agent,
     cwd: args.cwd,
     limit: args.limit,
     minUserTurns: cfg.minUserTurns,
     skipIds: processed.ids,
-    claudeDir,
+    sessionsRoot,
     now,
   });
   const folder = basename(resolve(args.cwd));
@@ -196,7 +157,7 @@ export async function main({
   if (args.list) {
     const dates = sessions.map((s) => s.date).sort();
     out(`${plural(sessions.length, "past session")} to import in ${folder}, from ${dates[0]} to ${dates[dates.length - 1]}.\n`);
-    out(longSessionWarning(sessions));
+    out(longSessionWarning(sessions, agent));
     return { sessions };
   }
   if (args.background) {
@@ -216,8 +177,8 @@ export async function main({
   await pool(sessions, CONCURRENCY, async (session) => {
     let result;
     try {
-      const meta = { sessionShort: session.id.slice(0, 8), repo: session.repo, date: session.date };
-      const decisions = await extractDecisions(session.parts, cfg, extract);
+      const meta = { agent, sessionShort: session.id.slice(0, 8), repo: session.repo, date: session.date };
+      const decisions = await extractDecisions(session.parts, cfg, agent, extract);
       const captures = decisions.map((d) => formatCapture(d, meta));
       result = plural(captures.length, "decision");
       if (dryRun) {
@@ -262,7 +223,7 @@ export async function main({
 if (process.argv[1] && SCRIPT_PATH === process.argv[1]) {
   main().catch((e) => {
     process.stderr.write(`Import failed: ${e?.message ?? e}\n`);
-    logLine(readConfig(), `import error: ${e?.message ?? e}`);
+    logLine(configFor(agentFrom(process.argv)), `import error: ${e?.message ?? e}`);
     process.exitCode = 1;
   });
 }

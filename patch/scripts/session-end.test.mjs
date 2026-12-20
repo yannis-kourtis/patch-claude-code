@@ -4,15 +4,15 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { claude, parseTranscript } from "./claude.mjs";
 import {
   extractDecisions,
   CHILD_ENV_FLAG,
   formatCapture,
-  main,
   parseDecisions,
-  parseTranscript,
   splitDialogue,
-} from "./session-end.mjs";
+} from "./core.mjs";
+import { main } from "./session-end.mjs";
 
 const rec = (o) => JSON.stringify(o);
 const TRANSCRIPT = [
@@ -56,7 +56,7 @@ test("extractDecisions reads a long session part by part and passes on what it f
     prompts.push(prompt);
     return JSON.stringify({ decisions: replies[prompts.length - 1].map((decision) => ({ decision })) });
   };
-  const found = await extractDecisions(["first half", "second half"], {}, extract);
+  const found = await extractDecisions(["first half", "second half"], {}, claude, extract);
   assert.deepEqual(found.map((d) => d.decision), ["A", "B"]);
   assert.match(prompts[0], /part 1 of 2/);
   assert.doesNotMatch(prompts[0], /<found>\n/);
@@ -65,7 +65,7 @@ test("extractDecisions reads a long session part by part and passes on what it f
 });
 
 test("extractDecisions fails on a reply it can't read, so the session is retried", async () => {
-  await assert.rejects(extractDecisions(["x"], {}, async () => "Sorry, I can't do that."));
+  await assert.rejects(extractDecisions(["x"], {}, claude, async () => "Sorry, I can't do that."));
 });
 
 test("parseDecisions tolerates fences, keeps every decision and cleans fields", () => {
@@ -87,14 +87,14 @@ test("parseDecisions tolerates fences, keeps every decision and cleans fields", 
 test("formatCapture writes a decision-typed note with a short title", () => {
   const { title, note } = formatCapture(
     { decision: "Use a bottom sheet for upgrades", options: [{ option: "Modal", outcome: "rejected", reason: "blocks price" }], why: "Price stays visible", ai_suggested: "A modal", person_chose: "A bottom sheet" },
-    { sessionShort: "abcd1234", repo: "patchwork", date: "2026-11-23" },
+    { agent: claude, sessionShort: "abcd1234", repo: "patchwork", date: "2026-11-23" },
   );
   assert.equal(title, "Use a bottom sheet for upgrades");
   assert.match(note, /^Decided: /);
   assert.match(note, /- Modal \(rejected: blocks price\)/);
   assert.match(note, /AI suggested: A modal\nI chose: A bottom sheet/);
   assert.match(note, /Source: Claude Code session abcd1234 in patchwork, 2026-11-23/);
-  assert.equal(formatCapture({ decision: "x".repeat(120), options: [], why: "", ai_suggested: "", person_chose: "" }, { sessionShort: "", repo: "", date: "" }).title.length, 80);
+  assert.equal(formatCapture({ decision: "x".repeat(120), options: [], why: "", ai_suggested: "", person_chose: "" }, { agent: claude, sessionShort: "", repo: "", date: "" }).title.length, 80);
 });
 
 test("parseDecisions drops what was only talk", () => {
@@ -112,7 +112,7 @@ test("parseDecisions drops what was only talk", () => {
 
 test("extractDecisions keeps the 10 most important decisions, most important first", async () => {
   const decisions = Array.from({ length: 12 }, (_, i) => ({ decision: `D${i + 1}`, importance: i + 1 }));
-  const kept = await extractDecisions(["x"], {}, async () => JSON.stringify({ decisions }));
+  const kept = await extractDecisions(["x"], {}, claude, async () => JSON.stringify({ decisions }));
   assert.deepEqual(kept.map((d) => d.decision), ["D12", "D11", "D10", "D9", "D8", "D7", "D6", "D5", "D4", "D3"]);
 });
 

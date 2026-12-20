@@ -56,6 +56,25 @@ node scripts/session-end.mjs --transcript ~/.claude/projects/<project>/<session>
 
 This prints the decisions it would save. Set `PATCH_AUTOCAPTURE_MODEL` to try another model (default `sonnet`).
 
+## Codex (draft, not tested yet)
+
+The same plugin also has a Codex version. It's written from Codex's docs and hasn't run on a real Codex.
+
+1. In Patch, open **Connect**, then Codex, and run the setup command. It sets `PATCH_TOKEN` and adds the Patch MCP server.
+2. Set the project: add `export PATCH_PROJECT_ID="<project id>"` to your shell profile and open a new terminal.
+3. Run `codex plugin marketplace add yannis-kourtis/patch-claude-code`, then install Patch from it.
+4. Trust its hook in `/hooks`. Codex skips a plugin's hooks until you do.
+
+To try it without saving: `node scripts/session-end.mjs --codex --dry-run --transcript ~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-….jsonl`
+
+Logs and the list of sessions already read are in `~/.patch/codex`.
+
+### How the code is split
+
+- `scripts/core.mjs`: everything both agents share.
+- `scripts/claude.mjs` and `scripts/codex.mjs`: how to read each agent's sessions and run it.
+- `.claude-plugin/plugin.json` and `hooks/hooks.json` are for Claude Code, `plugin.json` and `hooks/codex.json` for Codex. Keep the versions the same (a test checks).
+
 ## Tests
 
 ```
