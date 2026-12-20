@@ -20,7 +20,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PROMPT_PATH = join(HERE, "..", "prompts", "extract-decisions.md");
+export const PROMPT_PATH = join(HERE, "..", "prompts", "extract-decisions.md");
 
 /** Set on the child `claude -p` run so its own SessionEnd hook does nothing. */
 export const CHILD_ENV_FLAG = "PATCH_AUTOCAPTURE_CHILD";
@@ -141,7 +141,7 @@ export function parseDecisions(raw) {
     }));
 }
 
-function runClaude(prompt, model) {
+export function runClaude(prompt, model) {
   return new Promise((resolve, reject) => {
     const child = spawn("claude", ["-p", "--output-format", "json", "--model", model], {
       env: { ...process.env, [CHILD_ENV_FLAG]: "1" },
@@ -198,7 +198,7 @@ export function formatCapture(d, meta) {
   return { title, note: lines.join("\n") };
 }
 
-async function postCapture(cfg, payload) {
+export async function postCapture(cfg, payload) {
   const res = await fetch(`${cfg.apiBaseUrl}/functions/v1/create-capture`, {
     method: "POST",
     headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
@@ -211,7 +211,7 @@ async function postCapture(cfg, payload) {
 
 // ---------- bookkeeping ----------
 
-function logLine(cfg, message) {
+export function logLine(cfg, message) {
   if (cfg.dryRun) process.stderr.write(`${message}\n`);
   try {
     mkdirSync(cfg.dataDir, { recursive: true });
@@ -221,7 +221,7 @@ function logLine(cfg, message) {
   }
 }
 
-function loadProcessed(cfg) {
+export function loadProcessed(cfg) {
   const file = join(cfg.dataDir, "processed.json");
   try {
     return { file, ids: JSON.parse(readFileSync(file, "utf8")) };
@@ -230,11 +230,19 @@ function loadProcessed(cfg) {
   }
 }
 
-function saveProcessed(cfg, state, id) {
+export function saveProcessed(cfg, state, id) {
   try {
     mkdirSync(cfg.dataDir, { recursive: true });
-    const ids = [...state.ids.filter((x) => x !== id), id].slice(-PROCESSED_KEEP);
+    // Re-read first: the import and the SessionEnd hook can both be writing.
+    let current = state.ids;
+    try {
+      current = JSON.parse(readFileSync(state.file, "utf8"));
+    } catch {
+      // first write
+    }
+    const ids = [...current.filter((x) => x !== id), id].slice(-PROCESSED_KEEP);
     writeFileSync(state.file, JSON.stringify(ids));
+    state.ids = ids;
   } catch {
     // best effort
   }

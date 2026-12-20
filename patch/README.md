@@ -4,9 +4,10 @@ Saves the decisions you make in Claude Code to your Patch project, so you never 
 
 - **Automatic:** when a session ends, Patch reads it in the background and saves the 0 to 3 real decisions it finds: what you decided, the options, why, what the AI suggested and what you chose.
 - **On demand:** say "save this to Patch" mid-session, or run `/patch:capture`.
+- **Past sessions:** run `/patch:import` in a project folder to save the decisions from your last 20 sessions there.
 - **Patch MCP tools** (`list_projects`, `create_capture`) are available in every session.
 
-v0: decisions are saved straight into the project as captures. An approve-or-dismiss Inbox comes in v1.
+v0: everything is saved straight into the project as captures.
 
 ## Install
 
@@ -37,6 +38,15 @@ Change any of them later in `/config`.
 
 Logs: `~/.claude/plugins/data/patch-*/autocapture.log`.
 
+## Import past sessions
+
+`/patch:import` (or `node scripts/import-sessions.mjs`) reads the sessions Claude Code kept for the folder you're in, newest first. It finds the 0 to 3 real decisions in each, the same way the end-of-session hook does, and saves each one as a capture in your Patch project. The note keeps the date of the session.
+
+- Only the current folder, on purpose: other repos are often other clients. Use `--cwd <folder>` for another one.
+- `--list` shows which sessions would be imported. `--limit <n>` imports more or fewer (default 20, max 100). `--dry-run` prints the decisions without saving.
+- Skipped: short sessions, the session you're in, and sessions Patch already read (by the import or at the end of the session).
+- A session where nothing could be saved is retried the next time you run it.
+
 ## Try it without saving
 
 ```
@@ -48,11 +58,11 @@ This prints the decisions it would save. Set `PATCH_AUTOCAPTURE_MODEL` to try an
 ## Tests
 
 ```
-node --test integrations/claude-code/patch/scripts/session-end.test.mjs
+node --test patch/scripts/*.test.mjs
 ```
 
 ## Known limits (v0)
 
 - Capture type is still inferred from keywords in the note, so a decision whose note mentions a percentage is filed as a result. v1 sends an explicit type.
-- No Inbox yet: every extracted decision lands in the project. Delete the ones you don't want in Patch.
+- There is no review step: every extracted decision lands in the project.
 - Only Claude Code sessions are read. Other agents come later.

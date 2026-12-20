@@ -1,0 +1,28 @@
+---
+name: import
+description: Import decisions from the user's past Claude Code sessions in this folder into their Patch project. Use when the user says "import my past sessions", "find decisions in my old sessions", "backfill Patch", or runs /patch:import.
+---
+
+# Import past sessions into Patch
+
+Patch reads the user's past Claude Code sessions in the current folder, finds the 0 to 3 real decisions in each, and saves each decision as a capture in their Patch project. Short sessions, and sessions Patch already read, are skipped.
+
+1. See what would be imported:
+
+   ```
+   CLAUDE_PLUGIN_OPTION_PROJECT_ID="${user_config.project_id}" node "${CLAUDE_PLUGIN_ROOT}/scripts/import-sessions.mjs" --list
+   ```
+
+   If the user asked for a number of sessions, add `--limit <n>` (default 20, max 100). If they want another folder, add `--cwd <folder>` and check that the project id is the right one for it.
+
+2. If there is nothing to import, say so and stop. Otherwise tell the user in one line how many sessions it found and from which dates, and that up to 3 decisions from each are saved straight to their Patch project. Ask once whether to go ahead.
+
+3. On a yes, run it in the background with the same options:
+
+   ```
+   CLAUDE_PLUGIN_OPTION_PROJECT_ID="${user_config.project_id}" node "${CLAUDE_PLUGIN_ROOT}/scripts/import-sessions.mjs" --background
+   ```
+
+4. Tell the user in one line that the decisions will appear in their project over the next few minutes.
+
+If the script says the token or project id is missing, tell the user to set them in the Patch plugin settings (`/plugin`, then Patch) and start a new session, so the token is stored.
